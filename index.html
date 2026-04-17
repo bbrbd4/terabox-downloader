@@ -72,6 +72,7 @@
         .loading {
             text-align: center;
             display: none;
+            margin: 20px 0;
         }
         .error {
             background: #f8d7da;
@@ -80,6 +81,19 @@
             border-radius: 10px;
             margin-top: 20px;
             display: none;
+        }
+        .spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #667eea;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
         }
     </style>
 </head>
@@ -92,6 +106,7 @@
         <button onclick="downloadTerabox()">ডাউনলোড লিংক পেতে ক্লিক করুন</button>
         
         <div class="loading" id="loading">
+            <div class="spinner"></div>
             <p>⏳ প্রসেসিং হচ্ছে, দয়া করে অপেক্ষা করুন...</p>
         </div>
         
@@ -100,13 +115,21 @@
     </div>
 
     <script>
+        // CORS প্রক্সি ব্যবহার করে API কল করা
+        const CORS_PROXY = "https://cors-anywhere.herokuapp.com/";
         const API_URL = "https://gold-newt-367030.hostingersite.com/tera.php?url=";
         
         async function downloadTerabox() {
-            const url = document.getElementById('teraboxUrl').value;
+            const url = document.getElementById('teraboxUrl').value.trim();
             
             if (!url) {
                 showError("দয়া করে একটি Terabox লিংক দিন!");
+                return;
+            }
+            
+            // ভ্যালিড URL চেক করা
+            if (!url.includes('terabox')) {
+                showError("সঠিক Terabox লিংক দিন!");
                 return;
             }
             
@@ -115,16 +138,24 @@
             document.getElementById('error').style.display = 'none';
             
             try {
-                const response = await fetch(API_URL + encodeURIComponent(url));
+                // প্রথমে CORS প্রক্সি দিয়ে চেষ্টা
+                let response = await fetch(CORS_PROXY + API_URL + encodeURIComponent(url));
+                
+                // যদি CORS প্রক্সি কাজ না করে, তাহলে সরাসরি চেষ্টা
+                if (!response.ok) {
+                    response = await fetch(API_URL + encodeURIComponent(url));
+                }
+                
                 const data = await response.json();
                 
-                if (data.success && data.data) {
+                if (data.success && data.data && data.data.length > 0) {
                     showResult(data.data);
                 } else {
-                    showError("লিংকটি সঠিক নয় বা API তে সমস্যা হয়েছে।");
+                    showError("লিংকটি সঠিক নয় বা ফাইল পাওয়া যায়নি।");
                 }
             } catch (error) {
-                showError("সার্ভারে সংযোগ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।");
+                console.error("Error:", error);
+                showError("সার্ভারে সংযোগ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।\n\nটিপস: \n1. লিংকটি সঠিক কিনা চেক করুন\n2. কিছুক্ষণ পর আবার চেষ্টা করুন");
             }
             
             document.getElementById('loading').style.display = 'none';
@@ -132,19 +163,32 @@
         
         function showResult(files) {
             const resultDiv = document.getElementById('result');
-            resultDiv.innerHTML = '';
+            resultDiv.innerHTML = '<h2>✅ আপনার ফাইল রেডি!</h2>';
             
             files.forEach(file => {
                 const fileCard = document.createElement('div');
                 fileCard.className = 'file-card';
+                
+                let thumbnailHtml = '';
+                if (file.thumbnail) {
+                    thumbnailHtml = `<img src="${file.thumbnail}" style="max-width:100%; border-radius:10px; margin:10px 0;" onerror="this.style.display='none'">`;
+                }
+                
+                let streamHtml = '';
+                if (file.stream_final_url || file.stream_url) {
+                    const streamUrl = file.stream_final_url || file.stream_url;
+                    streamHtml = `<br><br><a href="${streamUrl}" class="download-btn" style="background:#17a2b8;" target="_blank">🎬 স্ট্রিম দেখুন</a>`;
+                }
+                
                 fileCard.innerHTML = `
-                    <h3>📁 ${file.file_name}</h3>
-                    <p><strong>সাইজ:</strong> ${file.file_size}</p>
+                    <h3>📁 ${escapeHtml(file.file_name)}</h3>
+                    <p><strong>সাইজ:</strong> ${file.file_size || 'Unknown'}</p>
                     <p><strong>টাইপ:</strong> ${file.extension || 'Unknown'}</p>
-                    ${file.thumbnail ? `<img src="${file.thumbnail}" style="max-width:100%; border-radius:10px; margin:10px 0;">` : ''}
+                    ${thumbnailHtml}
                     <br>
-                    <a href="${file.download_url}" class="download-btn" target="_blank">📥 ডাউনলোড করুন</a>
-                    ${file.stream_final_url ? `<br><br><a href="${file.stream_final_url}" class="download-btn" style="background:#17a2b8;" target="_blank">🎬 স্ট্রিম দেখুন</a>` : ''}
+                    <a href="${file.download_url}" class="download-btn" target="_blank" rel="noopener noreferrer">📥 ডাউনলোড করুন</a>
+                    ${streamHtml}
+                    <p style="font-size: 12px; color: #666; margin-top: 10px;">🔗 শেয়ার লিংক: ${file.share_url || 'N/A'}</p>
                 `;
                 resultDiv.appendChild(fileCard);
             });
@@ -154,9 +198,30 @@
         
         function showError(message) {
             const errorDiv = document.getElementById('error');
-            errorDiv.innerHTML = `<strong>❌ এরর:</strong> ${message}`;
+            errorDiv.innerHTML = `
+                <strong>❌ এরর:</strong> ${message}
+                <br><br>
+                <small>💡 বিকল্প উপায়: 
+                <br>• https://teraboxdownloader.net/ 
+                <br>• https://terabox.how/ 
+                <br>এই সাইটগুলো ব্যবহার করে দেখুন</small>
+            `;
             errorDiv.style.display = 'block';
         }
+        
+        // XSS প্রটেকশনের জন্য
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+        
+        // এন্টার কী প্রেস করলে কাজ করবে
+        document.getElementById('teraboxUrl').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                downloadTerabox();
+            }
+        });
     </script>
 </body>
 </html>
